@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { Booking } from './entities/booking.entity';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { UpdateBookingDto } from './dto/update-booking.dto';
@@ -12,26 +12,30 @@ export class BookingService {
     @InjectRepository(Booking)
     private readonly bookingRepo: Repository<Booking>,
     private readonly bookingValidator: BookingValidator,
+    private readonly dataSource: DataSource,
   ) {}
 
   async create(createBookingDto: CreateBookingDto): Promise<Booking> {
-    await this.bookingValidator.validate(createBookingDto);
+    return this.dataSource.transaction(async (manager) => {
+      // Validate inside transaction to prevent TOCTOU race condition
+      await this.bookingValidator.validate(createBookingDto, undefined, manager);
 
-    const booking = this.bookingRepo.create({
-      ...createBookingDto,
-      startTime: new Date(createBookingDto.startTime),
-      endTime: new Date(createBookingDto.endTime),
-    });
+      const booking = manager.create(Booking, {
+        ...createBookingDto,
+        startTime: new Date(createBookingDto.startTime),
+        endTime: new Date(createBookingDto.endTime),
+      });
 
-    const saved = await this.bookingRepo.save(booking);
-    const created = await this.bookingRepo.findOne({
-      where: { id: saved.id },
-      relations: ['location'],
+      const saved = await manager.save(Booking, booking);
+      const created = await manager.findOne(Booking, {
+        where: { id: saved.id },
+        relations: ['location'],
+      });
+      if (!created) {
+        throw new NotFoundException('Booking not found after creation');
+      }
+      return created;
     });
-    if (!created) {
-      throw new NotFoundException('Booking not found after creation');
-    }
-    return created;
   }
 
   async findAll(query: {
@@ -103,50 +107,69 @@ export class BookingService {
     id: string,
     updateBookingDto: UpdateBookingDto,
   ): Promise<Booking> {
-    const existing = await this.findOne(id);
+    return this.dataSource.transaction(async (manager) => {
+      const existing = await manager.findOne(Booking, {
+        where: { id },
+        relations: ['location'],
+      });
+      if (!existing) {
+        throw new NotFoundException(`Booking with ID ${id} not found`);
+      }
 
-    // Merge existing data with updates for re-validation
-    const mergedDto: CreateBookingDto = {
-      locationId: existing.locationId,
-      department: existing.department,
-      bookerName: existing.bookerName,
-      attendees: updateBookingDto.attendees ?? existing.attendees,
-      startTime:
-        updateBookingDto.startTime ?? existing.startTime.toISOString(),
-      endTime: updateBookingDto.endTime ?? existing.endTime.toISOString(),
-    };
+      // Merge existing data with updates for re-validation
+      const mergedDto: CreateBookingDto = {
+        locationId: existing.locationId,
+        department: existing.department,
+        bookerName: existing.bookerName,
+        attendees: updateBookingDto.attendees ?? existing.attendees,
+        startTime:
+          updateBookingDto.startTime ?? existing.startTime.toISOString(),
+        endTime: updateBookingDto.endTime ?? existing.endTime.toISOString(),
+      };
 
-    await this.bookingValidator.validate(mergedDto, id);
+      await this.bookingValidator.validate(mergedDto, id, manager);
 
-    // Apply updates
-    if (updateBookingDto.attendees !== undefined) {
-      existing.attendees = updateBookingDto.attendees;
-    }
-    if (updateBookingDto.startTime !== undefined) {
-      existing.startTime = new Date(updateBookingDto.startTime);
-    }
-    if (updateBookingDto.endTime !== undefined) {
-      existing.endTime = new Date(updateBookingDto.endTime);
-    }
+      // Apply updates
+      if (updateBookingDto.attendees !== undefined) {
+        existing.attendees = updateBookingDto.attendees;
+      }
+      if (updateBookingDto.startTime !== undefined) {
+        existing.startTime = new Date(updateBookingDto.startTime);
+      }
+      if (updateBookingDto.endTime !== undefined) {
+        existing.endTime = new Date(updateBookingDto.endTime);
+      }
 
-    const saved = await this.bookingRepo.save(existing);
-    const updated = await this.bookingRepo.findOne({
-      where: { id: saved.id },
-      relations: ['location'],
+      const saved = await manager.save(Booking, existing);
+      const updated = await manager.findOne(Booking, {
+        where: { id: saved.id },
+        relations: ['location'],
+      });
+      if (!updated) {
+        throw new NotFoundException('Booking not found after update');
+      }
+      return updated;
     });
-    if (!updated) {
-      throw new NotFoundException('Booking not found after update');
-    }
-    return updated;
   }
 
   async cancel(id: string): Promise<Booking> {
-    const booking = await this.findOne(id);
+    return this.dataSource.transaction(async (manager) => {
+      const booking = await manager.findOne(Booking, {
+        where: { id },
+        relations: ['location'],
+      });
+      if (!booking) {
+        throw new NotFoundException(`Booking with ID ${id} not found`);
+      }
+      if (booking.status === 'cancelled') {
+        return booking; // idempotent
+      }
 
-    booking.status = 'cancelled';
-    const saved = await this.bookingRepo.save(booking);
-    await this.bookingRepo.softDelete(id);
+      booking.status = 'cancelled';
+      const saved = await manager.save(Booking, booking);
+      // Note: no softDelete — cancelled bookings remain visible for audit
 
-    return saved;
+      return saved;
+    });
   }
 }

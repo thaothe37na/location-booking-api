@@ -11,6 +11,6 @@ export const databaseConfig = registerAs(
     password: process.env.DB_PASSWORD || 'postgres',
     database: process.env.DB_DATABASE || 'sys_des',
     autoLoadEntities: true,
-    synchronize: true, // dev only; disable in production
+    synchronize: process.env.NODE_ENV !== 'production' && process.env.DB_SYNCHRONIZE !== 'false',
   }),
 );

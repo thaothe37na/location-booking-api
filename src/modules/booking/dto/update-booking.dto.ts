@@ -3,30 +3,25 @@ import {
   IsInt,
   IsPositive,
   Max,
-  IsString,
-  Matches,
+  IsDateString,
 } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateBookingDto {
+  @ApiPropertyOptional({ example: 8, description: 'Số người tham dự (cập nhật)' })
   @IsOptional()
   @IsInt()
   @IsPositive()
   @Max(99999)
   attendees?: number;
 
+  @ApiPropertyOptional({ example: '2026-07-02T14:00:00+07:00', description: 'Thời gian bắt đầu mới' })
   @IsOptional()
-  @IsString()
-  @Matches(
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
-    { message: 'startTime must be a valid ISO 8601 date string' },
-  )
+  @IsDateString()
   startTime?: string;
 
+  @ApiPropertyOptional({ example: '2026-07-02T15:00:00+07:00', description: 'Thời gian kết thúc mới' })
   @IsOptional()
-  @IsString()
-  @Matches(
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
-    { message: 'endTime must be a valid ISO 8601 date string' },
-  )
+  @IsDateString()
   endTime?: string;
 }

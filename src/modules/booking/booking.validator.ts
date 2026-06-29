@@ -5,7 +5,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { Location } from '../location/entities/location.entity';
 import { Booking } from './entities/booking.entity';
 import { CreateBookingDto } from './dto/create-booking.dto';
@@ -21,10 +21,16 @@ export class BookingValidator {
   async validate(
     dto: CreateBookingDto,
     excludeBookingId?: string,
+    entityManager?: EntityManager,
   ): Promise<Location> {
-    const location = await this.locationRepo.findOne({
-      where: { id: dto.locationId },
-    });
+    const repo = entityManager
+      ? entityManager.getRepository(Location)
+      : this.locationRepo;
+    const findOptions: any = { where: { id: dto.locationId } };
+    if (entityManager) {
+      findOptions.lock = { mode: 'pessimistic_write' };
+    }
+    const location = await repo.findOne(findOptions);
     if (!location) throw new NotFoundException('Location not found');
 
     // Rule 1: Department Matching
@@ -38,8 +44,8 @@ export class BookingValidator {
       this.validateTimeRange(dto.startTime, dto.endTime, location.openTime);
     }
 
-    // Overlap Check
-    await this.checkOverlap(dto, excludeBookingId);
+    // Overlap Check (use transactional manager if provided)
+    await this.checkOverlap(dto, excludeBookingId, entityManager);
 
     return location;
   }
@@ -159,8 +165,10 @@ export class BookingValidator {
   private async checkOverlap(
     dto: CreateBookingDto,
     excludeBookingId?: string,
+    entityManager?: EntityManager,
   ): Promise<void> {
-    const queryBuilder = this.locationRepo.manager
+    const manager = entityManager ?? this.locationRepo.manager;
+    const queryBuilder = manager
       .getRepository(Booking)
       .createQueryBuilder('booking')
       .where('booking.locationId = :locationId', {

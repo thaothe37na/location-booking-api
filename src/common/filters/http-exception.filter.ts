@@ -41,7 +41,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     } else if (exception instanceof Error) {
       status = HttpStatus.INTERNAL_SERVER_ERROR;
       message = 'Internal server error';
-      error = exception.message;
+      error = 'Internal server error';
       this.logger.error(
         `Unhandled exception: ${exception.message}`,
         exception.stack,

@@ -149,9 +149,12 @@ export class LocationService {
           }
         }
 
-        await this.locationRepo.softRemove(
-          descendantIds.map((did) => ({ ...location, id: did }) as Location),
-        );
+        await this.dataSource.transaction(async (manager) => {
+          const treeRepo = manager.getTreeRepository(Location);
+          await treeRepo.softRemove(
+            descendantIds.map((did) => ({ ...location, id: did }) as Location),
+          );
+        });
       }
     } else {
       // No children, but check if location has bookings
@@ -165,7 +168,9 @@ export class LocationService {
       }
     }
 
-    await this.locationRepo.softRemove(location);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.softRemove(Location, location);
+    });
   }
 
   private async generateLocationNumber(
